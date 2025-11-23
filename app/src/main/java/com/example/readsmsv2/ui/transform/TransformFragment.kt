@@ -18,6 +18,10 @@ import com.example.readsmsv2.databinding.FragmentTransformBinding
 import com.example.readsmsv2.databinding.ItemTransformBinding
 import android.net.Uri
 import android.widget.Toast
+import com.example.readsmsv2.R
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class TransformFragment : Fragment() {
 
@@ -58,15 +62,26 @@ class TransformFragment : Fragment() {
     }
 
     private fun loadSms(adapter: SmsAdapter) {
-        val smsMessages = getSmsMessages()
-        if (smsMessages.isEmpty()) {
+        val groupedSms = getSmsMessages().map { (mobile, messages) ->
+            val lastMessage = messages.firstOrNull()?.first ?: ""
+            val lastTimestamp = messages.firstOrNull()?.second ?: 0L
+            SmsGroup(
+                mobile = mobile,
+                lastMessage = lastMessage,
+                lastTimestamp = lastTimestamp,
+                messageCount = messages.size
+            )
+        }.sortedByDescending { it.lastTimestamp }
+
+        if (groupedSms.isEmpty()) {
             Toast.makeText(requireContext(), "No SMS found", Toast.LENGTH_SHORT).show()
         }
-        adapter.submitList(smsMessages)
+        adapter.submitList(groupedSms)
     }
 
-    private fun getSmsMessages(): List<String> {
-        val smsList = mutableListOf<String>()
+    // Returns a map of mobile -> list of message pairs (body, timestamp)
+    private fun getSmsMessages(): Map<String, List<Pair<String, Long>>> {
+        val smsMap = mutableMapOf<String, MutableList<Pair<String, Long>>>()
         val cursor = requireContext().contentResolver.query(
             Uri.parse("content://sms/inbox"),
             arrayOf("address", "body", "date"),
@@ -74,14 +89,18 @@ class TransformFragment : Fragment() {
             null,
             "date DESC"
         )
+
         cursor?.use {
             while (it.moveToNext()) {
                 val address = it.getString(it.getColumnIndexOrThrow("address"))
                 val body = it.getString(it.getColumnIndexOrThrow("body"))
-                smsList.add("$address: $body")
+                val date = it.getLong(it.getColumnIndexOrThrow("date"))
+
+                val list = smsMap.getOrPut(address) { mutableListOf() }
+                list.add(body to date)
             }
         }
-        return smsList
+        return smsMap
     }
 
     override fun onRequestPermissionsResult(
@@ -107,27 +126,66 @@ class TransformFragment : Fragment() {
         _binding = null
     }
 
-    // Adapter class for displaying SMS messages
+    // Data class for grouped SMS
+    data class SmsGroup(
+        val mobile: String,
+        val lastMessage: String,
+        val lastTimestamp: Long,
+        val messageCount: Int
+    )
+
+    // Adapter
     class SmsAdapter :
-        ListAdapter<String, SmsViewHolder>(object : DiffUtil.ItemCallback<String>() {
-            override fun areItemsTheSame(oldItem: String, newItem: String) = oldItem == newItem
-            override fun areContentsTheSame(oldItem: String, newItem: String) = oldItem == newItem
+        ListAdapter<SmsGroup, SmsViewHolder>(object : DiffUtil.ItemCallback<SmsGroup>() {
+            override fun areItemsTheSame(oldItem: SmsGroup, newItem: SmsGroup) = oldItem.mobile == newItem.mobile
+            override fun areContentsTheSame(oldItem: SmsGroup, newItem: SmsGroup) = oldItem == newItem
         }) {
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): SmsViewHolder {
-            val binding = ItemTransformBinding.inflate(LayoutInflater.from(parent.context))
-            return SmsViewHolder(binding)
+            val view = LayoutInflater.from(parent.context)
+                .inflate(R.layout.sms_test, parent, false)
+            return SmsViewHolder(view)
         }
 
         override fun onBindViewHolder(holder: SmsViewHolder, position: Int) {
-            holder.textView.text = getItem(position)
-            holder.imageView.visibility = View.GONE // Hide the old avatar
+            val smsGroup = getItem(position)
+
+            val mobile = smsGroup.mobile
+            val lastMessage = smsGroup.lastMessage
+            val timestamp = smsGroup.lastTimestamp
+            val messageCount = smsGroup.messageCount
+
+            // format timestamp to "time ago"
+            val time = if (timestamp != 0L) {
+                val now = System.currentTimeMillis()
+                val diff = now - timestamp
+                val seconds = diff / 1000
+                val minutes = seconds / 60
+                val hours = minutes / 60
+                val days = hours / 24
+
+                when {
+                    seconds < 60 -> "Just now"
+                    minutes < 60 -> "$minutes min ago"
+                    hours < 24 -> "$hours hrs ago"
+                    days < 7 -> "$days day${if (days > 1) "s" else ""} ago"
+                    else -> SimpleDateFormat("dd MMM", Locale.getDefault()).format(Date(timestamp))
+                }
+            } else {
+                ""
+            }
+
+            holder.mobileText.text = if (messageCount > 1) "$mobile ($messageCount)" else mobile
+            holder.messageText.text = lastMessage
+            holder.timeText.text = time
+            holder.imageView.visibility = View.GONE
         }
     }
 
-    class SmsViewHolder(binding: ItemTransformBinding) :
-        RecyclerView.ViewHolder(binding.root) {
-        val imageView: ImageView = binding.imageViewItemTransform
-        val textView: TextView = binding.textViewItemTransform
+    class SmsViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
+        val imageView: ImageView = itemView.findViewById(R.id.image_view_item_transform)
+        val mobileText: TextView = itemView.findViewById(R.id.textMobile)
+        val messageText: TextView = itemView.findViewById(R.id.textMessage)
+        val timeText: TextView = itemView.findViewById(R.id.textTime)
     }
 }

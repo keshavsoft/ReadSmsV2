@@ -1,4 +1,4 @@
-package com.example.readsmsv2.ui.reflow
+package com.example.readsmsv2.ui.transform
 
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
@@ -6,8 +6,11 @@ import androidx.lifecycle.ViewModel
 
 class ReflowViewModel : ViewModel() {
 
-    private val _text = MutableLiveData<String>().apply {
-        value = "This is reflow Fragment"
+    private val _texts = MutableLiveData<List<String>>().apply {
+        value = (1..2).mapIndexed { _, i ->
+            "This is item # $i"
+        }
     }
-    val text: LiveData<String> = _text
+
+    val texts: LiveData<List<String>> = _texts
 }
